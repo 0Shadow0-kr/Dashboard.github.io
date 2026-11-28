@@ -200,6 +200,12 @@
             .analysis-control select, .analysis-control input[type="search"], .analysis-control input[type="number"] { width: 100%; }
             .btn-analyze { padding: 9px 12px; }
         }
+        /* 참가 내역 전용 정렬: 성적 분석 표와 독립적으로 작동 */
+        .history-sort-button { display: inline-flex; width: auto; min-width: 0; flex: none; align-items: center; justify-content: inherit; gap: 4px; padding: 3px 0; background: transparent; border: 0; color: inherit; font: inherit; font-weight: bold; text-align: inherit; white-space: nowrap; cursor: pointer; }
+        .history-sort-button:hover, .history-sort-button:focus-visible { color: var(--accent); }
+        .history-sort-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        .history-sort-indicator { display: inline-block; min-width: 11px; color: var(--accent); }
+        .history-sort-hint { margin: 0 0 10px; color: var(--text-sub); font-size: 12px; line-height: 1.5; }
     </style>
 </head>
 <body>
@@ -379,17 +385,18 @@
             <p class="analysis-note">‘성과 참고’는 엔트리 20회 미만을 표본 부족으로 분류하고, 20회 이상은 현재 기록의 수익 부호만 구분합니다. <b>MTT는 변동성이 크므로 20회 이상이더라도 미래 수익성이나 실력의 증거로 단정할 수 없습니다.</b> 바이인 한도와 BRM도 함께 고려하세요.</p>
         </section>
 
-        <table>
+        <p class="history-sort-hint">열 제목 클릭: 오름차순 → 내림차순 → 기본 회차 내림차순. <span id="historySortStatus" aria-live="polite">현재: 기본 회차 내림차순</span></p>
+        <table id="historyTable">
             <thead>
                 <tr>
-                    <th>회차</th>
-                    <th>날짜</th>
-                    <th>토너먼트 명</th>
-                    <th style="text-align:center;">등수 / 참가자</th>
-                    <th>1회 바이인 (횟수)</th>
-                    <th>획득 상금</th>
-                    <th>총 순수익</th>
-                    <th style="text-align:center;">관리</th>
+                    <th scope="col" aria-sort="descending"><button type="button" class="history-sort-button" data-sort="round" onclick="cycleHistorySort('round')">회차<span class="history-sort-indicator" aria-hidden="true">↓</span></button></th>
+                    <th scope="col" aria-sort="none"><button type="button" class="history-sort-button" data-sort="date" onclick="cycleHistorySort('date')">날짜<span class="history-sort-indicator" aria-hidden="true"></span></button></th>
+                    <th scope="col" aria-sort="none"><button type="button" class="history-sort-button" data-sort="name" onclick="cycleHistorySort('name')">토너먼트 명<span class="history-sort-indicator" aria-hidden="true"></span></button></th>
+                    <th scope="col" aria-sort="none" style="text-align:center;"><button type="button" class="history-sort-button" data-sort="rank" onclick="cycleHistorySort('rank')">등수 / 참가자<span class="history-sort-indicator" aria-hidden="true"></span></button></th>
+                    <th scope="col" aria-sort="none"><button type="button" class="history-sort-button" data-sort="buyin" onclick="cycleHistorySort('buyin')">1회 바이인 (횟수)<span class="history-sort-indicator" aria-hidden="true"></span></button></th>
+                    <th scope="col" aria-sort="none"><button type="button" class="history-sort-button" data-sort="prize" onclick="cycleHistorySort('prize')">획득 상금<span class="history-sort-indicator" aria-hidden="true"></span></button></th>
+                    <th scope="col" aria-sort="none"><button type="button" class="history-sort-button" data-sort="net" onclick="cycleHistorySort('net')">총 순수익<span class="history-sort-indicator" aria-hidden="true"></span></button></th>
+                    <th scope="col" style="text-align:center;">관리</th>
                 </tr>
             </thead>
             <tbody id="dataTableBody"></tbody>
@@ -401,6 +408,54 @@
 <script>
     let profitChart;
     let editingId = null;
+    // 정렬은 참가 내역의 화면 표시 순서만 변경합니다.
+    let historySortState = { key: null, direction: null };
+    let historyRows = [];
+    const historySortLabels = { round: '회차', date: '날짜', name: '토너먼트 명', rank: '등수', buyin: '1회 바이인', prize: '획득 상금', net: '총 순수익' };
+    const historyNameCollator = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
+
+    function cycleHistorySort(key) {
+        if (historySortState.key !== key) {
+            historySortState = { key, direction: 'asc' };
+        } else if (historySortState.direction === 'asc') {
+            historySortState = { key, direction: 'desc' };
+        } else {
+            historySortState = { key: null, direction: null };
+        }
+        applyHistorySort();
+    }
+
+    function compareHistoryRows(a, b) {
+        const key = historySortState.key || 'round';
+        const direction = historySortState.direction || 'desc';
+        const x = a[key], y = b[key];
+        // 등수 미입력 기록은 양쪽 정렬에서 항상 마지막에 표시합니다.
+        if (x == null) return y == null ? b.round - a.round : 1;
+        if (y == null) return -1;
+        const cmp = key === 'name' ? historyNameCollator.compare(x, y)
+            : key === 'date' ? x.localeCompare(y)
+            : x - y;
+        return (direction === 'asc' ? cmp : -cmp) || b.round - a.round;
+    }
+
+    function applyHistorySort() {
+        const tbody = document.getElementById('dataTableBody');
+        // 기존 DOM을 이동하므로 편집 중 입력한 값도 보존됩니다.
+        const fragment = document.createDocumentFragment();
+        [...historyRows].sort(compareHistoryRows).forEach(row => fragment.appendChild(row.element));
+        tbody.appendChild(fragment);
+        const key = historySortState.key || 'round';
+        const direction = historySortState.direction || 'desc';
+        document.querySelectorAll('.history-sort-button').forEach(button => {
+            const selected = button.dataset.sort === key;
+            button.querySelector('.history-sort-indicator').textContent = selected ? (direction === 'asc' ? '↑' : '↓') : '';
+            button.parentElement.setAttribute('aria-sort', selected ? (direction === 'asc' ? 'ascending' : 'descending') : 'none');
+            button.title = historySortState.key === button.dataset.sort
+                ? (direction === 'asc' ? '클릭: 내림차순' : '클릭: 기본 회차 내림차순 복귀')
+                : '클릭: 오름차순';
+        });
+        document.getElementById('historySortStatus').textContent = '현재: ' + (historySortState.key ? historySortLabels[key] + ' ' + (direction === 'asc' ? '오름차순' : '내림차순') : '기본 회차 내림차순');
+    }
     
     // (토너먼트 스케줄 데이터는 동일하게 유지합니다 - 생략 없이 그대로 둠)
     const tourneyScheduleData = [
@@ -592,7 +647,8 @@
 
     function getStorageKey() { return document.getElementById('presetSelect').value; }
     function changePreset() { 
-        editingId = null; 
+        editingId = null;
+        historySortState = { key: null, direction: null }; 
         clearInputs(); 
         document.getElementById('chartStartIdx').value = '';
         document.getElementById('chartEndIdx').value = '';
@@ -749,6 +805,7 @@
         
         const tbody = document.getElementById('dataTableBody'); 
         tbody.innerHTML = '';
+        historyRows = [];
 
         data.forEach((row) => {
             const entriesCount = row.entries || 1;
@@ -856,8 +913,18 @@
                     </td>
                 `;
             }
-            tbody.appendChild(tr);
+            historyRows.push({
+                element: tr,
+                round: startBulletIdx,
+                date: String(row.date || ''),
+                name: String(row.name || ''),
+                rank: Number.isFinite(Number(row.rank)) && Number(row.rank) > 0 ? Number(row.rank) : null,
+                buyin: Number(singleBuyin) || 0,
+                prize: Number(prize) || 0,
+                net: netProfit
+            });
         });
+        applyHistorySort();
 
         if (tbody.innerHTML === '') {
             tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 25px; color: var(--text-sub);">${filterDate ? '선택한 날짜의' : '저장된'} 참가 내역이 없습니다.</td></tr>`;
